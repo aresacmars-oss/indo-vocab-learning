@@ -133,6 +133,11 @@
   .modal{background:var(--white);width:100%;max-width:560px;border-radius:22px 22px 0 0;padding:22px 20px 28px;
     box-shadow:0 -8px 24px rgba(0,0,0,.15);animation:slideUp .25s ease;max-height:80vh;overflow:auto;}
   @keyframes slideUp{from{transform:translateY(30px);opacity:0;}to{transform:none;opacity:1;}}
+  .modalnav{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;}
+  .navarrow{flex:0 0 auto;border:2px solid var(--line);background:var(--white);color:var(--red-dark);
+    font-weight:700;font-size:13px;padding:8px 14px;border-radius:999px;cursor:pointer;}
+  .navarrow:disabled{opacity:.35;color:var(--ink-soft);border-color:var(--line);cursor:default;}
+  .navpos{font-size:12px;color:var(--ink-soft);font-weight:700;}
   .modal .mword{font-size:26px;font-weight:800;display:flex;align-items:center;gap:8px;}
   .modal .mpos{display:inline-block;background:var(--green-bg);color:var(--green);font-size:11px;font-weight:700;
     padding:2px 8px;border-radius:999px;margin:6px 0 10px;}
@@ -527,10 +532,13 @@
   }
 
   /* ================= BROWSE ================= */
+  let browseFlatList = []; // words in the exact order currently shown on the browse screen (respects search filter)
+
   function renderBrowse(filterText){
     const container = document.getElementById('browseList');
     const q = (filterText||'').trim().toLowerCase();
     container.innerHTML = '';
+    browseFlatList = [];
     UNITS.forEach(u=>{
       const unitWords = WORDS.filter(w=>w.no>=u.s && w.no<=u.e && (!q || w.w.toLowerCase().includes(q) || w.m.includes(q)));
       if(unitWords.length===0) return;
@@ -541,6 +549,7 @@
       title.textContent = `${u.t}（${u.s}–${u.e}）`;
       block.appendChild(title);
       unitWords.forEach(w=>{
+        browseFlatList.push(w.no);
         const p = getP(w.no);
         const box = p.box;
         const row = document.createElement('div');
@@ -572,7 +581,20 @@
     const toggleHtml = p.mastered
       ? `<button class="masterbtn off" id="toggleMasterBtn">🤔 其實不太記得，重新加入測驗</button>`
       : `<button class="masterbtn on" id="toggleMasterBtn">✅ 我已經會了，測驗不再出現</button>`;
+
+    const idx = browseFlatList.indexOf(no);
+    const prevNo = idx > 0 ? browseFlatList[idx-1] : null;
+    const nextNo = (idx>=0 && idx < browseFlatList.length-1) ? browseFlatList[idx+1] : null;
+    const posLabel = idx>=0 ? `${idx+1} / ${browseFlatList.length}` : '';
+    const navHtml = idx>=0 ? `
+      <div class="modalnav">
+        <button class="navarrow" id="prevWordBtn" ${prevNo===null?'disabled':''}>← 上一個</button>
+        <div class="navpos">${posLabel}</div>
+        <button class="navarrow" id="nextWordBtn" ${nextNo===null?'disabled':''}>下一個 →</button>
+      </div>` : '';
+
     body.innerHTML = `
+      ${navHtml}
       <div class="mword">${esc(w.w)} <button class="speakbtn" id="speakBtn">🔊</button></div>
       <div class="mpos">${esc(w.p||'')} · ${statusLabel}</div>
       <div class="mmeaning">${esc(w.m)}</div>
@@ -590,6 +612,8 @@
       openWordModal(no); // refresh modal to reflect new state
       renderBrowse(document.getElementById('searchInput').value);
     });
+    if(prevNo!==null) document.getElementById('prevWordBtn').addEventListener('click', ()=>openWordModal(prevNo));
+    if(nextNo!==null) document.getElementById('nextWordBtn').addEventListener('click', ()=>openWordModal(nextNo));
     document.getElementById('closeModalBtn').addEventListener('click', closeModal);
   }
   function closeModal(){ document.getElementById('modalBg').classList.remove('show'); }
