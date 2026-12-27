@@ -183,6 +183,32 @@
   .feedback.bad{background:#fdeceb;color:var(--red-dark);}
   .feedback b{display:block;font-size:16px;margin-bottom:3px;}
 
+  /* ---- listening mode ---- */
+  .listen-prompt{text-align:center;padding:10px 0 4px;}
+  .speakbtn.lg{width:64px;height:64px;font-size:26px;}
+
+  /* ---- true/false ---- */
+  .tf-claim{font-size:18px;font-weight:700;margin-top:10px;}
+
+  /* ---- tile spelling & sentence scramble (shared tap-to-build widgets) ---- */
+  .tile-slots{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 10px;}
+  .tile-slot{min-width:30px;height:38px;border-bottom:3px solid var(--line);display:flex;align-items:center;
+    justify-content:center;font-size:20px;font-weight:800;color:var(--red-dark);}
+  .tile-slot.filled{border-bottom-color:var(--red);}
+  .tile-bank{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;}
+  .tile{border:2px solid var(--line);background:var(--white);border-radius:var(--r-sm);
+    padding:9px 14px;font-size:18px;font-weight:700;cursor:pointer;min-width:38px;text-align:center;}
+  .tile:active{transform:scale(.95);}
+  .tile.used{visibility:hidden;}
+  .scramble-built{min-height:44px;border-bottom:3px solid var(--line);font-size:18px;line-height:1.6;
+    margin:14px 0 10px;padding-bottom:6px;}
+  .scramble-built .placeholder{color:var(--ink-soft);font-size:14px;}
+  .scramble-bank{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;}
+  .scramble-bank .tile.wordtile{padding:9px 16px;}
+  .clear-btn{display:block;width:100%;text-align:center;padding:11px;background:var(--bg);border:none;
+    border-radius:var(--r-sm);font-weight:700;color:var(--ink-soft);cursor:pointer;}
+  .clear-btn:disabled{opacity:.4;cursor:default;}
+
   /* ---- learn-new card ---- */
   .newtag{display:inline-block;background:var(--orange);color:white;font-size:11px;font-weight:800;padding:3px 10px;border-radius:999px;margin-bottom:10px;}
 
@@ -697,13 +723,35 @@
     return queue;
   }
 
+  // 題型隨熟悉度（box）變化，盡量混合多種有趣的題型，而不是只用同一種反覆考。
+  // cloze / scramble / listening 這幾種題型需要句子或語音條件配合，條件不滿足時會自動跳過。
   function modesForBox(box, no){
     const w = WORD_BY_NO[no];
     const canCloze = clozeSentence(w) !== null;
-    if(box<=1) return ['meaning'];
-    if(box===2) return canCloze ? ['meaning','word','cloze'] : ['meaning','word'];
-    if(box===3) return canCloze ? ['word','cloze','type'] : ['word','type'];
-    return canCloze ? ['cloze','type'] : ['type'];
+    const canScr = canScramble(w);
+    const hasListen = !!INDO_VOICE;
+    if(box<=1){
+      return ['meaning','truefalse'];
+    }
+    if(box===2){
+      const m = ['meaning','word','truefalse','tiles'];
+      if(canCloze) m.push('cloze');
+      if(hasListen) m.push('listening');
+      return m;
+    }
+    if(box===3){
+      const m = ['word','tiles','truefalse','type'];
+      if(canCloze) m.push('cloze');
+      if(canScr) m.push('scramble');
+      if(hasListen) m.push('listening');
+      return m;
+    }
+    // box 4（已記得）：偏向主動回想的題型
+    const m = ['type','tiles'];
+    if(canCloze) m.push('cloze');
+    if(canScr) m.push('scramble');
+    if(hasListen) m.push('listening');
+    return m;
   }
 
   function clozeSentence(w){
@@ -713,6 +761,7 @@
     return w.ei.slice(0, m.index) + m[1] + '___BLANK___' + m[3] + w.ei.slice(m.index + m[0].length);
   }
   function escapeRegExp(s){ return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+  function canScramble(w){ return w.ei.trim().split(/\s+/).length >= 3; }
 
   function distractorsFor(w, field, n){
     const pool = WORDS.filter(x=>x.no!==w.no && (field==='w' ? x.w!==w.w : x.m!==w.m));
@@ -814,10 +863,25 @@
     });
   }
 
+  const OPTION_MODES = ['meaning','word','cloze','listening','truefalse'];
+
+  function answerLabel(mode, isCorrect, w, correctLabel){
+    if(mode==='truefalse'){
+      return isCorrect ? `✅ 答對了！${esc(w.w)} 就是「${esc(w.m)}」` : `❌ 答錯了，${esc(w.w)} 其實是「${esc(w.m)}」`;
+    }
+    if(mode==='listening'){
+      return isCorrect ? `✅ 答對了！這個字是「${esc(w.w)}」` : `❌ 答案是：${esc(w.w)} = ${esc(correctLabel)}`;
+    }
+    if(mode==='scramble'){
+      return isCorrect ? '✅ 答對了！' : '❌ 正確語序如下：';
+    }
+    return isCorrect ? '✅ 答對了！' : `❌ 答案是：${esc(correctLabel)}`;
+  }
+
   function renderQuizCard(item, body){
     const w = WORD_BY_NO[item.no];
     let html = '<div class="qcard">';
-    let correctLabel, options;
+    let correctLabel, options, answerAreaHtml;
 
     if(item.mode==='meaning'){
       html += `<div class="qmode">看印尼文，選出正確意思</div>
@@ -837,26 +901,59 @@
         <div class="qsub">${esc(w.ez)}</div>`;
       correctLabel = w.w;
       options = shuffle([w, ...distractorsFor(w,'w',3)].map(x=>x.w));
+    } else if(item.mode==='listening'){
+      html += `<div class="qmode">👂 聽發音，選出正確意思</div>
+        <div class="listen-prompt"><button class="speakbtn lg" id="listenBtn">🔊</button></div>
+        <div class="qsub" style="text-align:center;">可以點喇叭再聽一次</div>`;
+      correctLabel = w.m;
+      options = shuffle([w, ...distractorsFor(w,'m',3)].map(x=>x.m));
+    } else if(item.mode==='truefalse'){
+      const isTrue = Math.random() < 0.5;
+      const shownMeaning = isTrue ? w.m : pick(distractorsFor(w,'m',3)).m;
+      html += `<div class="qmode">這個意思對不對？</div>
+        <div class="qprompt">${esc(w.w)} <button class="speakbtn" id="speakBtnQ" style="width:32px;height:32px;font-size:14px;">🔊</button></div>
+        <div class="qsub">${esc(w.p||'')}</div>
+        <div class="tf-claim">意思是：「${esc(shownMeaning)}」</div>`;
+      correctLabel = isTrue ? 'true' : 'false';
+      options = null; // custom-labelled opt buttons, see answerAreaHtml below
+      answerAreaHtml = `<div id="optWrap"><button class="opt" data-v="true">✅ 對</button><button class="opt" data-v="false">❌ 錯</button></div>`;
+    } else if(item.mode==='tiles'){
+      html += `<div class="qmode">🔤 看中文意思，拼出印尼文單字</div>
+        <div class="qprompt zh">${esc(w.m)}</div>
+        <div class="qsub">${esc(w.p||'')}</div>`;
+      correctLabel = w.w;
+      answerAreaHtml = `<div class="tile-slots" id="tileSlots"></div><div class="tile-bank" id="tileBank"></div>
+        <button class="clear-btn" id="tileClearBtn">⌫ 清除重來</button>`;
+    } else if(item.mode==='scramble'){
+      html += `<div class="qmode">🧩 依中文意思，點選正確語序組成印尼文句子</div>
+        <div class="qprompt zh">${esc(w.ez)}</div>`;
+      correctLabel = w.ei;
+      answerAreaHtml = `<div class="scramble-built" id="scrambleBuilt"></div><div class="scramble-bank" id="scrambleBank"></div>
+        <button class="clear-btn" id="scrambleClearBtn">⌫ 清除重來</button>`;
     } else { // type
       html += `<div class="qmode">請輸入印尼文單字</div>
         <div class="qprompt zh">${esc(w.m)}</div>
         <div class="qsub">${esc(w.p||'')}</div>`;
       correctLabel = w.w;
-      options = null;
+      answerAreaHtml = `<div class="typewrap"><input id="typeInput" autocomplete="off" autocapitalize="off" placeholder="輸入印尼文…">
+        <button id="typeSubmit">確認</button></div>`;
     }
     html += '</div>';
 
-    if(options){
-      html += '<div id="optWrap">' + options.map(o=>`<button class="opt" data-v="${esc(o)}">${esc(o)}</button>`).join('') + '</div>';
-    } else {
-      html += `<div class="typewrap"><input id="typeInput" autocomplete="off" autocapitalize="off" placeholder="輸入印尼文…">
-        <button id="typeSubmit">確認</button></div>`;
+    if(answerAreaHtml===undefined){
+      // meaning / word / cloze / listening: generic multiple-choice options
+      answerAreaHtml = '<div id="optWrap">' + options.map(o=>`<button class="opt" data-v="${esc(o)}">${esc(o)}</button>`).join('') + '</div>';
     }
+    html += answerAreaHtml;
     html += `<div class="feedback" id="fb"></div>`;
     body.innerHTML = html;
 
     const speakBtnQ = document.getElementById('speakBtnQ');
     if(speakBtnQ) speakBtnQ.addEventListener('click', ()=>speak(w.w));
+    if(item.mode==='listening'){
+      document.getElementById('listenBtn').addEventListener('click', ()=>speak(w.w));
+      setTimeout(()=>speak(w.w), 300);
+    }
 
     let answered = false;
     function handleAnswer(userAns){
@@ -868,18 +965,17 @@
       recordAnswer(item.no, isCorrect);
       if(!isCorrect) quizStats.wrongItems.push(item.no);
 
-      if(options){
-        document.querySelectorAll('.opt').forEach(btn=>{
-          btn.classList.add('dim');
-          if(normalize(btn.dataset.v)===normalize(correctLabel)) { btn.classList.remove('dim'); btn.classList.add('correct'); }
-          else if(normalize(btn.dataset.v)===normalize(userAns)) { btn.classList.remove('dim'); btn.classList.add('wrong'); }
-        });
-      }
+      document.querySelectorAll('.opt').forEach(btn=>{
+        btn.classList.add('dim');
+        if(normalize(btn.dataset.v)===normalize(correctLabel)) { btn.classList.remove('dim'); btn.classList.add('correct'); }
+        else if(normalize(btn.dataset.v)===normalize(userAns)) { btn.classList.remove('dim'); btn.classList.add('wrong'); }
+      });
+      const clearBtn = document.getElementById('tileClearBtn') || document.getElementById('scrambleClearBtn');
+      if(clearBtn) clearBtn.disabled = true;
+
       const fb = document.getElementById('fb');
       fb.classList.add('show', isCorrect?'ok':'bad');
-      fb.innerHTML = isCorrect
-        ? `<b>✅ 答對了！</b>${esc(w.ei)} <button class="speakbtn sm" id="speakBtnFb">🔊</button> — ${esc(w.ez)}`
-        : `<b>❌ 答案是：${esc(correctLabel)}</b>${esc(w.ei)} <button class="speakbtn sm" id="speakBtnFb">🔊</button> — ${esc(w.ez)}`;
+      fb.innerHTML = `<b>${answerLabel(item.mode, isCorrect, w, correctLabel)}</b>${esc(w.ei)} <button class="speakbtn sm" id="speakBtnFb">🔊</button> — ${esc(w.ez)}`;
       document.getElementById('speakBtnFb').addEventListener('click', ()=>speak(w.ei));
       const nextBtn = document.createElement('button');
       nextBtn.className = 'bigbtn';
@@ -889,11 +985,66 @@
       body.appendChild(nextBtn);
     }
 
-    if(options){
+    if(OPTION_MODES.includes(item.mode)){
       document.querySelectorAll('.opt').forEach(btn=>{
         btn.addEventListener('click', ()=>handleAnswer(btn.dataset.v));
       });
-    } else {
+    } else if(item.mode==='tiles'){
+      const tileChars = shuffle(Array.from(w.w).map((ch,i)=>({ch, i})));
+      let builtIdx = [];
+      function renderTileWidget(){
+        const slotsEl = document.getElementById('tileSlots');
+        const bankEl = document.getElementById('tileBank');
+        slotsEl.innerHTML = Array.from(w.w).map((_,pos)=>{
+          const tIdx = builtIdx[pos];
+          const ch = tIdx!==undefined ? tileChars.find(t=>t.i===tIdx).ch : '';
+          return `<span class="tile-slot ${ch?'filled':''}">${ch?esc(ch):''}</span>`;
+        }).join('');
+        bankEl.innerHTML = tileChars.map(t=>{
+          const used = builtIdx.includes(t.i);
+          return `<button class="tile ${used?'used':''}" data-i="${t.i}" ${used?'disabled':''}>${esc(t.ch)}</button>`;
+        }).join('');
+        bankEl.querySelectorAll('.tile:not(.used)').forEach(btn=>{
+          btn.addEventListener('click', ()=>{
+            builtIdx.push(Number(btn.dataset.i));
+            renderTileWidget();
+            if(builtIdx.length === tileChars.length){
+              const built = builtIdx.map(i=>tileChars.find(t=>t.i===i).ch).join('');
+              handleAnswer(built);
+            }
+          });
+        });
+      }
+      renderTileWidget();
+      document.getElementById('tileClearBtn').addEventListener('click', ()=>{ if(answered) return; builtIdx=[]; renderTileWidget(); });
+    } else if(item.mode==='scramble'){
+      const tokens = w.ei.trim().split(/\s+/).map((tok,i)=>({tok, i}));
+      const shuffledTokens = shuffle(tokens.slice());
+      let builtIdx = [];
+      function renderScrambleWidget(){
+        const builtEl = document.getElementById('scrambleBuilt');
+        const bankEl = document.getElementById('scrambleBank');
+        builtEl.innerHTML = builtIdx.length
+          ? builtIdx.map(i=>esc(tokens.find(t=>t.i===i).tok)).join(' ')
+          : '<span class="placeholder">點下面的字組成句子…</span>';
+        bankEl.innerHTML = shuffledTokens.map(t=>{
+          const used = builtIdx.includes(t.i);
+          return `<button class="tile wordtile ${used?'used':''}" data-i="${t.i}" ${used?'disabled':''}>${esc(t.tok)}</button>`;
+        }).join('');
+        bankEl.querySelectorAll('.tile:not(.used)').forEach(btn=>{
+          btn.addEventListener('click', ()=>{
+            builtIdx.push(Number(btn.dataset.i));
+            renderScrambleWidget();
+            if(builtIdx.length === tokens.length){
+              const built = builtIdx.map(i=>tokens.find(t=>t.i===i).tok).join(' ');
+              handleAnswer(built);
+            }
+          });
+        });
+      }
+      renderScrambleWidget();
+      document.getElementById('scrambleClearBtn').addEventListener('click', ()=>{ if(answered) return; builtIdx=[]; renderScrambleWidget(); });
+    } else { // type
       const input = document.getElementById('typeInput');
       const submit = document.getElementById('typeSubmit');
       const go = ()=>{ if(input.value.trim()!=='') handleAnswer(input.value); };
@@ -1134,7 +1285,7 @@
   showScreen('home');
 
   // read-only debug hooks (safe to expose; used for automated testing / troubleshooting only)
-  window.__debug = { getP, buildQueue, WORDS, markMastered, markForgot };
+  window.__debug = { getP, buildQueue, WORDS, markMastered, markForgot, modesForBox };
 })();
 </script>
 </body>
